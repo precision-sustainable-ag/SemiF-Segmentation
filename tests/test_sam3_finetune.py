@@ -142,11 +142,13 @@ def test_box_dataset_from_vegetation_masks(tmp_path):
 
 def test_trainer_config_is_box_only_and_freezes():
     tcfg = OmegaConf.to_container(OmegaConf.load("conf/sam3_finetune/default.yaml").train)
-    config = sam3_trainer.trainer_config("/data/ds", "/runs/v1/train", "/ckpt/sam3.pt", tcfg)
+    config = sam3_trainer.trainer_config("/data/ds", "/runs/v1/train", "/ckpt/sam3.pt", {**tcfg, "resolution": 2016})
     assert config["mode"] == "train_only" and config["max_epochs"] == 20
     assert config["model"] == {"_target_": "src.finetune.sam3_model.build_trainable_model",
                                "checkpoint_path": "/ckpt/sam3.pt", "freeze": ["backbone.*"],
-                               "enable_segmentation": False}
+                               "enable_segmentation": False, "resolution": 2016}
+    resize = config["data"]["train"]["dataset"]["transforms"][0]["transforms"][1]
+    assert resize["sizes"]["size"] == 2016 and resize["sizes"]["min_size"] == 960  # 480/1008 of resolution
     dataset = config["data"]["train"]["dataset"]
     assert dataset["ann_file"] == "/data/ds/train/_annotations.coco.json" and not dataset["load_segmentation"]
     losses = [f["_target_"].rsplit(".", 1)[1] for f in config["loss"]["all"]["loss_fns_find"]]
@@ -166,7 +168,7 @@ def test_export_is_a_delta_on_the_base(tmp_path):
     # The trainer's checkpoint: no "detector." prefix, frozen backbone left out.
     torch.save({"model": {"transformer.w": torch.full((2, 2), 3.0)}, "epoch": 3}, tmp_path / "checkpoint.pt")
     counts = sam3_model.export_checkpoint("sam3", tmp_path / "checkpoint.pt", tmp_path / "out.pt")
-    assert counts == {"tensors": 1, "base": "sam3"}
+    assert counts == {"tensors": 1, "base": "sam3", "resolution": 1008}
     delta = sam3_model.read_delta(tmp_path / "out.pt")
     assert delta["base"] == "sam3" and (delta["detector"]["transformer.w"] == 3).all()
     torch.save({"detector.w": torch.ones(1)}, tmp_path / "sam3.pt")  # a full sam3.pt isn't a delta
@@ -304,3 +306,28 @@ def test_snapshots_are_exported_evaluated_and_the_best_linked(tmp_path, make_cfg
     assert (run / "sam3_finetuned_best.pt").stat().st_ino == (run / "sam3_finetuned_e2.pt").stat().st_ino
     preview = cv2.imread(str(run / "previews/a.jpg"))
     assert preview.shape[1] == 3 * 900  # ground truth | zero-shot | best only
+
+
+def test_at_resolution_rebuilds_the_patch_grid_and_skips_resized_tables(tmp_path, monkeypatch):
+    import sam3.model_builder as mb
+
+    built = {}
+
+    class FakeViT(torch.nn.Module):
+        def __init__(self, img_size=1008, **kwargs):
+            super().__init__()
+            built["img_size"] = img_size
+            self.register_buffer("freqs_cis", torch.zeros((img_size // 14) ** 2, 2))
+            self.w = torch.nn.Parameter(torch.zeros(3))
+
+    monkeypatch.setattr(mb, "ViT", FakeViT)
+    torch.save({"detector.freqs_cis": torch.ones(72 * 72, 2), "detector.w": torch.ones(3)}, tmp_path / "sam3.pt")
+    with sam3_model.at_resolution(2016):
+        model = mb.ViT(img_size=1008)  # sam3's builder passes 1008 explicitly
+        mb._load_checkpoint(model, tmp_path / "sam3.pt")
+    assert built["img_size"] == 2016 and model.freqs_cis.shape == (144 * 144, 2)
+    assert (model.w == 1).all() and (model.freqs_cis == 0).all()  # learned weights loaded; the table kept
+    assert mb.ViT is FakeViT  # restored
+    with pytest.raises(ValueError, match="multiple of 14"):
+        with sam3_model.at_resolution(2000):
+            pass

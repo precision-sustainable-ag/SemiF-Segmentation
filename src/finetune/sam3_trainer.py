@@ -34,13 +34,15 @@ def trainer_config(dataset_dir: str | Path, out_dir: str | Path, checkpoint_path
     COCO dataset in dataset_dir/train (written by box_dataset.py)."""
     dataset_dir, out_dir = Path(dataset_dir), Path(out_dir)
     resolution = int(tcfg["resolution"])
+    min_resize = int(tcfg.get("min_resize") or round(resolution * 480 / 1008))
     train_transforms = [
         {"_target_": "sam3.train.transforms.basic_for_api.ComposeAPI", "transforms": [
             {"_target_": "sam3.train.transforms.filter_query_transforms.FlexibleFilterFindGetQueries",
              "query_filter": {"_target_": "sam3.train.transforms.filter_query_transforms.FilterCrowds"}},
+            *([{"_target_": "src.finetune.flip_transforms.RandomFlipsAPI", "p": 0.5}] if tcfg.get("flips") else []),
             {"_target_": "sam3.train.transforms.basic_for_api.RandomResizeAPI",
              "sizes": {"_target_": "sam3.train.transforms.basic.get_random_resize_scales",
-                       "size": resolution, "min_size": int(tcfg["min_resize"]), "rounded": False},
+                       "size": resolution, "min_size": min_resize, "rounded": False},
              "max_size": {"_target_": "sam3.train.transforms.basic.get_random_resize_max_size", "size": resolution},
              "square": True, "consistent_transform": False},
             {"_target_": "sam3.train.transforms.basic_for_api.PadToSizeAPI", "size": resolution,
@@ -120,6 +122,7 @@ def trainer_config(dataset_dir: str | Path, out_dir: str | Path, checkpoint_path
             "checkpoint_path": checkpoint_path,
             "freeze": list(tcfg["freeze"]),
             "enable_segmentation": False,
+            "resolution": resolution,
         },
         "meters": None,
         "optim": {

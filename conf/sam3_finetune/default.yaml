@@ -14,6 +14,7 @@ tasks:
 
 labels: boxes               # boxes: box rounds' pulled boxes | masks: semantic rounds' pulled masks, one plant box per blob
 rounds: []                  # rounds of this project to use (empty: every round with pulled labels of that kind)
+extra_labels_dbs: []        # other projects' labels.db to train on too (all their rounds), e.g. outputs/runs/<project>/labels.db
 prompts:                    # CVAT label -> the SAM 3 prompt it's detected with (keep the rounds' proposals.prompts)
   plant: plant
   colorchecker: color chart
@@ -28,8 +29,8 @@ masks:                      # labels=masks: plant boxes from the vegetation mask
 dataset:
   val_fraction: 0.15        # share of images held out for evaluate; assigned once per image (dataset/split.json)
   seed: 42
-  max_side: 1008            # each image whole, downscaled until its longest side is this (SAM 3's input size);
-                            # pre-label with proposals.full_image.max_side=1008 to match. null: tiles, as below
+  max_side: ${proposals.resolution}  # each image whole, downscaled until its longest side is this (SAM 3's input
+                            # size); pre-label with proposals.full_image.max_side and resolution the same. null: tiles
   scale: ${proposals.full_image.scale}      # max_side null: images downscaled by this,
   tile_size: ${proposals.tiling.tile_size}  # then cut into overlapping tiles
   overlap: ${proposals.tiling.overlap}
@@ -51,8 +52,10 @@ train:                      # sam3's box-only fine-tuning recipe (src/finetune/s
                             # linearly to 0 over the last cooldown steps (sam3's recipe, for ~2k steps; raise timescale for longer runs)
   cooldown: 20
   timescale: 20
-  resolution: 1008          # SAM 3's input size; tiles are randomly resized (min_resize..resolution) and padded
-  min_resize: 480
+  resolution: ${proposals.resolution}  # SAM 3's input size (set proposals.resolution: training, data, evaluation);
+                            # inputs are randomly resized (min_resize..resolution) and padded
+  min_resize: null          # px; null: resolution x 480/1008 (sam3's recipe: 480 at 1008)
+  flips: false              # random left-right and top-bottom flips (src/finetune/flip_transforms.py)
   max_ann_per_img: 200      # queries (tile x category) with more boxes are skipped
   num_workers: 4
   log_freq: 10

@@ -38,6 +38,13 @@ def dataset(cfg: DictConfig) -> dict:
         raise ValueError(f"No labeled images with pulled {fcfg.labels} in {cfg.paths.labels_db}; "
                          "pull finished jobs first")
     log.info("%d labeled images (%s) from %s", len(images), fcfg.labels, cfg.paths.labels_db)
+    for db in fcfg.get("extra_labels_dbs") or []:  # other projects' ledgers, every round
+        extra = labeled_images(db, [], fcfg.labels)
+        log.info("%d labeled images (%s) from %s", len(extra), fcfg.labels, db)
+        images += extra
+    ids = [i["image_id"] for i in images]
+    if len(ids) != len(set(ids)):
+        raise ValueError("An image is labeled in more than one labels.db; keep one of them")
     return build(images, run_dir(cfg) / "dataset", OmegaConf.to_container(fcfg.prompts, resolve=True),
                  OmegaConf.to_container(fcfg.dataset, resolve=True),
                  OmegaConf.to_container(fcfg.masks, resolve=True))
@@ -68,12 +75,13 @@ def export(cfg: DictConfig) -> dict:
     if not trained.exists():
         raise FileNotFoundError(f"{trained} doesn't exist; run the train task first")
     base = cfg.sam3_finetune.train.checkpoint
+    resolution = int(cfg.sam3_finetune.train.resolution)
     out = run_dir(cfg) / "sam3_finetuned.pt"
-    summary = {"final": {"checkpoint": str(out), **export_checkpoint(base, trained, out)}}
+    summary = {"final": {"checkpoint": str(out), **export_checkpoint(base, trained, out, resolution)}}
     for snapshot in sorted(checkpoints.glob("checkpoint_*.pt"), key=lambda p: int(p.stem.split("_")[1])):
         epoch = int(snapshot.stem.split("_")[1])
         target = run_dir(cfg) / f"sam3_finetuned_e{epoch}.pt"
-        summary[f"e{epoch}"] = {"checkpoint": str(target), **export_checkpoint(base, snapshot, target)}
+        summary[f"e{epoch}"] = {"checkpoint": str(target), **export_checkpoint(base, snapshot, target, resolution)}
         snapshot.unlink()  # optimizer state included: ~3x the export; the export is all inference needs
     log.info("Pre-label with it: proposals.checkpoint=%s proposals.tiling.box_from=model", out)
     return summary

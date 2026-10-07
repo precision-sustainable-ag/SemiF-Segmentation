@@ -12,6 +12,7 @@ proposals.checkpoint=<that file> uses it like facebook/sam3.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import logging
 from pathlib import Path
@@ -30,18 +31,68 @@ def base_checkpoint_path(checkpoint: str | None) -> str:
     return str(checkpoint)
 
 
+SAM3_RESOLUTION = 1008  # what facebook/sam3 was trained at
+PATCH = 14
+
+
+@contextlib.contextmanager
+def at_resolution(resolution: int):
+    """sam3's builders, within this block, make the image model for `resolution`
+    px inputs instead of 1008: the ViT gets a (resolution / 14)^2 patch grid,
+    and loading a checkpoint skips the position tables sized for another grid
+    (the RoPE freqs of the global-attention blocks; computed, not learned, so
+    the build's own are right). Learned weights don't depend on the grid."""
+    resolution = int(resolution)
+    if resolution % PATCH:
+        raise ValueError(f"SAM 3 resolution must be a multiple of {PATCH}, not {resolution}")
+    if resolution == SAM3_RESOLUTION:
+        yield
+        return
+    import sam3.model_builder as mb
+
+    vit, load = mb.ViT, mb._load_checkpoint
+
+    def sized_vit(*args, **kwargs):
+        return vit(*args, **{**kwargs, "img_size": resolution})
+
+    def load_checkpoint(model, checkpoint_path):
+        state = model.state_dict()
+        ckpt = torch.load(str(checkpoint_path), map_location="cpu", weights_only=True, mmap=True)
+        ckpt = ckpt.get("model", ckpt) if isinstance(ckpt.get("model"), dict) else ckpt
+        resized = [k for k, v in ckpt.items()
+                   if k.endswith("freqs_cis") and k.startswith("detector.")
+                   and state.get(k[len("detector."):]) is not None and state[k[len("detector."):]].shape != v.shape]
+        if not resized:
+            return load(model, checkpoint_path)
+        log.info("SAM 3 at %d px: recomputed %d position tables instead of loading them", resolution, len(resized))
+        kept = {k: v for k, v in ckpt.items() if k not in resized}
+        missing, unexpected = model.load_state_dict(
+            {k[len("detector."):]: v for k, v in kept.items() if k.startswith("detector.")}, strict=False)
+        missing = [k for k in missing if not k.endswith("freqs_cis")]
+        if missing:
+            log.warning("SAM 3 checkpoint %s is missing %d weights, e.g. %s", checkpoint_path, len(missing), missing[:5])
+
+    mb.ViT, mb._load_checkpoint = sized_vit, load_checkpoint
+    try:
+        yield
+    finally:
+        mb.ViT, mb._load_checkpoint = vit, load
+
+
 def frozen_names(names, patterns) -> set[str]:
     return {n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)}
 
 
-def build_trainable_model(checkpoint_path: str, freeze: list[str], enable_segmentation: bool = False, **kwargs):
-    """sam3's image model from checkpoint_path (a sam3.pt), on the CPU in train
-    mode (the trainer moves it), with the `freeze` parameters not trained.
-    Named in the trainer config as its model `_target_`."""
+def build_trainable_model(checkpoint_path: str, freeze: list[str], enable_segmentation: bool = False,
+                          resolution: int = SAM3_RESOLUTION, **kwargs):
+    """sam3's image model from checkpoint_path (a sam3.pt) for `resolution` px
+    inputs, on the CPU in train mode (the trainer moves it), with the `freeze`
+    parameters not trained. Named in the trainer config as its model `_target_`."""
     from sam3.model_builder import build_sam3_image_model
 
-    model = build_sam3_image_model(device="cpu", eval_mode=False, checkpoint_path=checkpoint_path,
-                                   load_from_HF=False, enable_segmentation=enable_segmentation, **kwargs)
+    with at_resolution(resolution):
+        model = build_sam3_image_model(device="cpu", eval_mode=False, checkpoint_path=checkpoint_path,
+                                       load_from_HF=False, enable_segmentation=enable_segmentation, **kwargs)
     names = [n for n, _ in model.named_parameters()]
     frozen = frozen_names(names, freeze)
     for name, param in model.named_parameters():
@@ -83,11 +134,13 @@ def _allow_vit_grad() -> None:
 DELTA_FORMAT = "sam3_detector_delta"
 
 
-def export_checkpoint(base: str | None, trained_path: str | Path, out_path: str | Path) -> dict:
+def export_checkpoint(base: str | None, trained_path: str | Path, out_path: str | Path,
+                      resolution: int = SAM3_RESOLUTION) -> dict:
     """The trained detector weights (as the trainer saved them: frozen ones
     excluded), with the base checkpoint they apply to (proposals.checkpoint:
-    "sam3" or a sam3.pt path), so the file stays ~0.4 GB instead of a full
-    3.4 GB sam3.pt. load_sam3 rebuilds the base and puts them in."""
+    "sam3" or a sam3.pt path) and the input resolution they were trained at, so
+    the file stays ~0.1 GB instead of a full 3.4 GB sam3.pt. load_sam3 rebuilds
+    the base and puts them in."""
     trained = torch.load(str(trained_path), map_location="cpu", weights_only=False)
     trained = trained.get("model", trained)
     if not trained:
@@ -95,9 +148,9 @@ def export_checkpoint(base: str | None, trained_path: str | Path, out_path: str 
     base = "sam3" if base in (None, "sam3") else str(Path(base).resolve())
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"format": DELTA_FORMAT, "base": base, "detector": trained}, out_path)
-    log.info("Exported %s: %d trained detector tensors on top of %s", out_path, len(trained), base)
-    return {"tensors": len(trained), "base": base}
+    torch.save({"format": DELTA_FORMAT, "base": base, "resolution": int(resolution), "detector": trained}, out_path)
+    log.info("Exported %s: %d trained detector tensors on top of %s (%d px)", out_path, len(trained), base, resolution)
+    return {"tensors": len(trained), "base": base, "resolution": int(resolution)}
 
 
 def read_delta(path: str | Path) -> dict | None:
