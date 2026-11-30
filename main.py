@@ -1,39 +1,35 @@
+"""Hydra entry point for segmentation tasks."""
+
+import importlib
 import logging
+
 import hydra
 from omegaconf import DictConfig
-from omegaconf import OmegaConf  # Do not confuse with dataclass.MISSING
-
-# Import the task functions
-from src.preprocess import main as preprocess
-from src.inference import main as inference
-from src.train import main as train
-from src.query import main as query
-from src.sync import main as sync
 
 
 log = logging.getLogger(__name__)
 
-# Define a registry of tasks
+# Import only the selected task. The workflows have different dependencies.
 TASK_REGISTRY = {
-    "sync": sync,
-    "preprocess": preprocess,
-    "train": train,
-    "inference": inference,
-    "query": query,
-    # Add more tasks here as needed
+    "sync": "src.sync:main",
+    "preprocess": "src.preprocess:main",
+    "train": "src.train:main",
+    "inference": "src.inference:main",
+    "query": "src.query:main",
+    "train_two_stage": "src.two_stage:main_impl",
 }
+
 
 @hydra.main(version_base="1.3", config_path="conf", config_name="config")
 def main(cfg: DictConfig) -> None:
-    cfg = OmegaConf.create(cfg)
     mode = cfg.mode
-    log.info(f"Starting {mode}")
-    
     if mode not in TASK_REGISTRY:
-        log.error(f"Task {mode} not found in task registry")
-        return
-    
-    TASK_REGISTRY[mode](cfg)
+        raise ValueError(f"Unknown task mode: {mode}")
+    log.info("Starting %s", mode)
+    module_name, function_name = TASK_REGISTRY[mode].split(":")
+    task = getattr(importlib.import_module(module_name), function_name)
+    task(cfg)
+
 
 if __name__ == "__main__":
     main()

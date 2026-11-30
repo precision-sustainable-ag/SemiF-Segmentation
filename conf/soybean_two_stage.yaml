@@ -1,0 +1,52 @@
+# Run with: python main.py --config-name soybean_two_stage
+# Set SOYBEAN_DATASET_DIR, PLANT_SEGMENTOR_CHECKPOINT, and SOYBEAN_OUTPUT_DIR
+# to absolute paths before running. Override other values with Hydra syntax.
+mode: train_two_stage
+dataset:
+  root: ${oc.env:SOYBEAN_DATASET_DIR}
+
+stage1:
+  checkpoint: ${oc.env:PLANT_SEGMENTOR_CHECKPOINT}
+  architecture: Unet
+  encoder: mit_b4
+  threshold: 0.5
+  tile_size: 1024
+  overlap: 256
+
+stage2:
+  architecture: Unet
+  encoder: resnet34
+  encoder_weights: null  # Set to imagenet when pretrained weights are available locally.
+  tile_size: 512
+  overlap: 128
+
+train:
+  seed: 42
+  device: cuda
+  epochs: 30
+  validate_every: 5
+  batch_size: 8
+  patch_size: 512
+  patches_per_scene: 2
+  weed_sample_probability: 0.5
+  weed_loss_weight: 10.0
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  workers: 4
+  max_batches_per_epoch: null  # Optional bounded diagnostic run.
+  max_validation_scenes: null
+  skip_test: false
+
+mlflow:
+  tracking_uri: sqlite:///${oc.env:SOYBEAN_OUTPUT_DIR}/mlflow/tracking.db
+  artifact_location: file://${oc.env:SOYBEAN_OUTPUT_DIR}/mlflow/artifacts
+  checkpoint_dir: ${oc.env:SOYBEAN_OUTPUT_DIR}/models/two_stage
+  experiment: soybean_two_stage
+  run_name: soybean_v1_conditional
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
