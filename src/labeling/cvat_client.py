@@ -83,6 +83,14 @@ class CvatClient:
             query["org_id"] = self.org_id
         url = f"{self.base}/api/{path.lstrip('/')}"
         response = self.session.request(method, url, params=query, timeout=self.timeout, **kwargs)
+        # Throttled (HTTP 429): wait as asked and retry. GETs only, since they're safe to repeat.
+        for _ in range(10):
+            if response.status_code != 429 or method.upper() != "GET":
+                break
+            wait = float(response.headers.get("Retry-After") or 30) + 1
+            log.info("CVAT throttled %s; retrying in %.0f s", path, wait)
+            time.sleep(wait)
+            response = self.session.request(method, url, params=query, timeout=self.timeout, **kwargs)
         if response.status_code not in tuple(expect):
             raise CvatError(f"{method} {url} -> HTTP {response.status_code}: {response.text[:500]}")
         return response

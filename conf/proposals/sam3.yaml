@@ -6,7 +6,8 @@ defaults:
 
 name: sam3                # key of src.models.PROPOSAL_GENERATOR_REGISTRY
 checkpoint: sam3          # sam3 = facebook/sam3 from Hugging Face, a path to sam3.pt, or random (untrained; plumbing tests only)
-resolution: 1008          # SAM 3's input size; every image/tile is resized to resolution x resolution
+resolution: 1008          # SAM 3's input size; every image/tile is resized to resolution x resolution.
+                          # facebook/sam3's is 1008; others (multiples of 14) rebuild its patch grid
 compile: false
 
 prompts:                  # each is run on every image; proposals of all prompts are pooled

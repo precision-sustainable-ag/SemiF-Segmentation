@@ -26,11 +26,14 @@ SAM3_INSTALL_HINT = ("SAM 3 is an optional dependency. Install it with `uv sync 
 
 def load_sam3(checkpoint: str | None = "sam3", device: str = "cuda", resolution: int = 1008,
               confidence_threshold: float = 0.5, compile: bool = False):
-    """(model, Sam3Processor) from the sam3 package.
+    """(model, Sam3Processor) from the sam3 package, for `resolution` px inputs
+    (facebook/sam3's is 1008; others rebuild the ViT's patch grid, see
+    src.finetune.sam3_model.at_resolution).
 
     Args:
         checkpoint: "sam3" downloads facebook/sam3 from Hugging Face (gated:
-            request access, then `hf auth login`); a path loads that sam3.pt;
+            request access, then `hf auth login`); a path loads that sam3.pt, or
+            a mode=sam3_finetune export (its base, then the fine-tuned detector);
             "random" builds the architecture untrained (plumbing tests only).
     """
     try:
@@ -38,14 +41,28 @@ def load_sam3(checkpoint: str | None = "sam3", device: str = "cuda", resolution:
         from sam3.model_builder import build_sam3_image_model
     except ImportError as e:
         raise ImportError(SAM3_INSTALL_HINT) from e
-    if checkpoint in (None, "sam3"):
-        model = build_sam3_image_model(device=device, compile=compile)
-    elif checkpoint == "random":
-        log.warning("SAM 3 built with random weights (checkpoint=random): proposals are meaningless")
-        model = build_sam3_image_model(device=device, load_from_HF=False, compile=compile)
+    from src.finetune.sam3_model import apply_delta, at_resolution, base_checkpoint_path, read_delta
+
+    delta = read_delta(checkpoint) if checkpoint not in (None, "sam3", "random") else None
+    if delta is not None:  # mode=sam3_finetune's export: its base, plus the fine-tuned detector
+        trained_at = delta.get("resolution", 1008)
+        log.info("SAM 3 fine-tuned checkpoint %s (base %s, trained at %d px)", checkpoint, delta["base"], trained_at)
+        if trained_at != resolution:
+            log.warning("%s was fine-tuned at %d px but runs at proposals.resolution=%d", checkpoint, trained_at,
+                        resolution)
+        model, _ = load_sam3(delta["base"], "cpu", resolution, confidence_threshold, compile=False)
+        apply_delta(model, delta)
+        model = model.to(device)
     else:
-        model = build_sam3_image_model(device=device, checkpoint_path=str(checkpoint), load_from_HF=False,
-                                       compile=compile)
+        with at_resolution(resolution):
+            if checkpoint == "random":
+                log.warning("SAM 3 built with random weights (checkpoint=random): proposals are meaningless")
+                model = build_sam3_image_model(device=device, load_from_HF=False, compile=compile)
+            elif checkpoint in (None, "sam3") and resolution == 1008:
+                model = build_sam3_image_model(device=device, compile=compile)
+            else:  # (the Hugging Face download, by path, so at_resolution's loader reads it)
+                model = build_sam3_image_model(device=device, checkpoint_path=base_checkpoint_path(checkpoint),
+                                               load_from_HF=False, compile=compile)
     processor = Sam3Processor(model, resolution=resolution, device=device, confidence_threshold=confidence_threshold)
     return model, processor
 
