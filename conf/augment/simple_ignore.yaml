@@ -1,0 +1,10 @@
+# augment=simple for masks with an ignore label (255): pixels the affine moves
+# in from outside the tile are ignored, not labeled class 0.
+defaults:
+  - simple
+  - _self_
+
+train:
+  geometrics_transforms:
+    affine:
+      fill_mask: 255

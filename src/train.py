@@ -13,7 +13,7 @@ import albumentations as A
 from torch.utils.data import DataLoader
 from pytorch_lightning import Trainer
 from pytorch_lightning.loggers import CSVLogger
-from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 from pytorch_lightning.strategies import DDPStrategy
 from pytorch_lightning.utilities import rank_zero_only
 
@@ -57,7 +57,7 @@ def make_dataset(cfg: DictConfig, image_dir, mask_dir, augmentation, mean, std):
         return InstanceDataset(image_dir, mask_dir, min_area=cfg.model.instances.min_area,
                                max_instances=cfg.model.instances.max_instances,
                                instances_dir=instances_dir(cfg, image_dir), **kwargs)
-    return Dataset(image_dir, mask_dir, **kwargs)
+    return Dataset(image_dir, mask_dir, label_map=cfg.train.get("label_map"), **kwargs)
 
 def load_stats(stats_file: Path):
         # stats_file = self.project_dir / "preprocess/data/data_stats/rgb_mean_std.json"
@@ -94,8 +94,71 @@ def pick_sample_tiles(mask_paths, n: int, seed: int, min_vegetation: float = 0.0
     return vegetated + round_robin(by_kind[False], n - len(vegetated))
 
 
+def run_provenance(cfg: DictConfig, model, trainer, best_checkpoint, fit_seconds: float) -> dict:
+    """What the benchmark needs to reproduce and compare a run: code state, versions, model size, cost."""
+    import hashlib, platform, subprocess, sys
+    import segmentation_models_pytorch as smp
+    import pytorch_lightning as pl
+
+    def git(*args):
+        try:
+            return subprocess.run(["git", *args], cwd=cfg.paths.persistent_dir, capture_output=True, text=True,
+                                  timeout=30).stdout
+        except Exception:
+            return ""
+    diff = git("diff", "HEAD")
+    try:
+        import timm
+        timm_version = timm.__version__
+    except ImportError:
+        timm_version = None
+    params = lambda m: sum(p.numel() for p in m.parameters()) if m is not None else None
+    net = getattr(model, "model", None)
+    best = best_checkpoint.best_model_path
+    best_epoch = None
+    if best:
+        try:
+            best_epoch = int(torch.load(best, map_location="cpu", weights_only=False)["epoch"])
+        except Exception:
+            pass
+    epochs_run = trainer.current_epoch
+    model_opts = None
+    if not is_instance_model(cfg):
+        from src.utils.model import model_options
+        model_opts = {k: list(v) if isinstance(v, tuple) else v for k, v in model_options(cfg.model).items()}
+    return {
+        "git_commit": git("rev-parse", "HEAD").strip() or None,
+        "git_dirty": bool(diff.strip() or git("status", "--porcelain").strip()),
+        "git_diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff.strip() else None,
+        "seed": cfg.train.seed,
+        "versions": {"python": platform.python_version(), "torch": torch.__version__, "cuda": torch.version.cuda,
+                     "smp": smp.__version__, "timm": timm_version, "lightning": pl.__version__},
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "precision": str(trainer.precision),
+        "effective_batch_size": cfg.train.batch_size * cfg.train.trainer.get("accumulate_grad_batches", 1),
+        "model_options": model_opts,
+        "ignore_index": cfg.model.get("ignore_index"),
+        "monitor": cfg.train.callbacks.monitor,
+        "best_checkpoint": best,
+        "best_epoch": best_epoch,
+        "best_score": float(best_checkpoint.best_model_score) if best_checkpoint.best_model_score is not None else None,
+        "params_total": params(net),
+        "params_encoder": params(getattr(net, "encoder", None)),
+        "params_decoder": params(getattr(net, "decoder", None)),
+        "peak_train_vram_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2) if torch.cuda.is_available() else None,
+        "fit_seconds": round(fit_seconds, 1),
+        "epochs_run": epochs_run,
+        "seconds_per_epoch": round(fit_seconds / epochs_run, 1) if epochs_run else None,
+        "train_tiles": None,  # filled by main
+        "manifest_sha256": hashlib.sha256(Path(cfg.paths.dataset_manifest).read_bytes()).hexdigest()
+        if Path(cfg.paths.dataset_manifest).exists() else None,
+        "val_dir": str(Path(cfg.paths.split_dir) / "val"),
+    }
+
+
 @rank_zero_only
-def log_run_info(logger: CSVLogger, cfg: DictConfig, val_result: list[dict], test_result: list[dict] | None):
+def log_run_info(logger: CSVLogger, cfg: DictConfig, val_result: list[dict], test_result: list[dict] | None,
+                 extra: dict | None = None):
     """
     Log run information (metrics, and which labels the model was trained on).
     """
@@ -128,6 +191,7 @@ def log_run_info(logger: CSVLogger, cfg: DictConfig, val_result: list[dict], tes
         "test_per_image_iou": test_result[0]["test_per_image_iou"] if test_result else None,
         "valid_metrics": val_result[0],
         "test_metrics": test_result[0] if test_result else None,
+        **(extra or {}),
         }
 
     run_info_path = Path(logger.log_dir) / "run_info.json"
@@ -181,7 +245,9 @@ def main(cfg: DictConfig):
     # Datasets and Dataloaders
     train_dataset = make_dataset(cfg, train_image_dir, train_mask_dir, train_aug(cfg), mean, std)
     val_dataset = make_dataset(cfg, val_image_dir, val_mask_dir, val_aug(cfg), mean, std)
-    test_dataset = make_dataset(cfg, test_image_dir, test_mask_dir, val_aug(cfg), mean, std)
+    # no test split (e.g. all synthetic scenes in train, real frames as val): skipped below like an empty one
+    test_dataset = (make_dataset(cfg, test_image_dir, test_mask_dir, val_aug(cfg), mean, std)
+                    if test_image_dir.is_dir() else [])
     collate_fn = collate_instances if instance else None
 
     train_loader = DataLoader(
@@ -223,7 +289,7 @@ def main(cfg: DictConfig):
     trainer = Trainer(
         **{**cfg.train.trainer, "deterministic": deterministic},
         strategy=train_strategy,
-        callbacks=[best_checkpoint, last_checkpoint],
+        callbacks=[best_checkpoint, last_checkpoint, LearningRateMonitor(logging_interval="epoch")],
         logger=logger,
         # num_nodes=len(nodes)
     )
@@ -233,7 +299,19 @@ def main(cfg: DictConfig):
         viz_batch(sample_dataloader, output_dir=logger.log_dir)
     del sample_dataloader
 
+    import time
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+    fit_start = time.time()
     trainer.fit(model, train_loader, val_loader)
+    fit_seconds = time.time() - fit_start
+    try:
+        provenance = run_provenance(cfg, model, trainer, best_checkpoint, fit_seconds)
+        provenance["train_tiles"] = len(train_dataset)
+        provenance["val_tiles"] = len(val_dataset)
+    except Exception as e:
+        log.warning("Could not record run provenance: %s", e)
+        provenance = None
     
     # Validate and test the best checkpoint (the model saved below and used for inference)
     val_result = trainer.validate(model, val_loader, ckpt_path="best", verbose=False)
@@ -259,7 +337,7 @@ def main(cfg: DictConfig):
         log.warning("No test tiles found; skipping the held-out test evaluation.")
 
     try:
-        log_run_info(logger, cfg, val_result, test_result)
+        log_run_info(logger, cfg, val_result, test_result, provenance)
     except Exception as e:
         print(f"Error logging run info: {e}")
 

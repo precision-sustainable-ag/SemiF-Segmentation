@@ -1,0 +1,19 @@
+# Synthetic soybean crop/weed scenes (semif-scene-poc), with the dataset's own splits.
+# python main.py mode=preprocess project.name=soybean_v1 preprocess=soybean_v1
+defaults:
+  - default
+  - _self_
+
+tasks:
+  build_dataset: false   # scenes are not in labels.db
+  scene_manifest: true
+  tile: true
+  data_stats: true
+
+scene_manifest:
+  dataset_dir: /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v1
+  source: synthetic
+
+tile:
+  scale: 1.0             # scenes are 2048 x 2048: four 1024 tiles each
+  tile_size: 1024

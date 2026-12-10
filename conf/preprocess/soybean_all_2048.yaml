@@ -1,0 +1,17 @@
+# Synthetic soybean scenes v1 + v2_2 + v2_3 pooled, each with its own splits, as whole 2048 x 2048 tiles (one per scene).
+# Masks stay 3-class (0 background, 1 crop, 2 weed); binary targets are remapped at train time (train.label_map),
+# so one tile set serves the vegetation and the soybean model.
+# python main.py mode=preprocess project.name=soybean_all preprocess=soybean_all_2048
+defaults:
+  - soybean_v1
+  - _self_
+
+scene_manifest:
+  dataset_dir: null
+  dataset_dirs:
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v1
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_2
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_3
+
+tile:
+  tile_size: 2048

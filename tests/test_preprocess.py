@@ -125,3 +125,64 @@ def test_tile_scales_cvat_masks_and_rejects_mismatched_ones(tmp_path):
 
     result = tile.tile_image({**row, "mask_path": str(tmp_path / "portrait.png")}, *args)
     assert "aspect ratio" in result["error"]
+
+
+def test_scene_manifest_keeps_dataset_splits(tmp_path):
+    from src.preprocessing import scene_manifest
+
+    dataset = tmp_path / "soy_test"
+    for split, scene in [("train", "a1"), ("train", "a2"), ("val", "b1"), ("test", "c1")]:
+        scene_dir = dataset / "scenes" / split / scene
+        scene_dir.mkdir(parents=True)
+        cv2.imwrite(str(scene_dir / "image.png"), np.zeros((8, 8, 3), np.uint8))
+        cv2.imwrite(str(scene_dir / "semantic_mask.png"), np.full((8, 8), 2, np.uint8))
+    (dataset / "scenes" / "train" / "broken").mkdir()  # no image: skipped
+
+    cfg = OmegaConf.create({
+        "preprocess": {"scene_manifest": {"dataset_dir": str(dataset), "source": "synthetic"}},
+        "paths": {"dataset_manifest": str(tmp_path / "out" / "manifest.csv")},
+    })
+    scene_manifest.main(cfg)
+    manifest = pd.read_csv(cfg.paths.dataset_manifest)
+    assert list(manifest.columns) == scene_manifest.COLUMNS
+    assert dict(zip(manifest.image_id, manifest.split)) == {"a1": "train", "a2": "train", "b1": "val", "c1": "test"}
+    assert set(manifest["round"]) == {"soy_test"}
+
+
+def test_tile_label_map_remaps_masks_and_keeps_background_check_on_original(tmp_path):
+    from src.preprocessing.tile import label_lut, tile_image
+
+    lut = label_lut({0: 255, 1: 0, 2: 1})
+    assert lut[[0, 1, 2, 3]].tolist() == [255, 0, 1, 3]
+    assert label_lut(None) is None
+
+    image = np.zeros((64, 128, 3), np.uint8)
+    mask = np.zeros((64, 128), np.uint8)
+    mask[10:20, 10:20], mask[30:40, 10:20] = 1, 2          # plants only in the left tile
+    cv2.imwrite(str(tmp_path / "img.png"), image); cv2.imwrite(str(tmp_path / "mask.png"), mask)
+    for sub in ("images", "masks"):
+        (tmp_path / "out" / "train" / sub).mkdir(parents=True)
+    row = {"image_id": "a", "source": "s", "split": "train",
+           "image_path": str(tmp_path / "img.png"), "mask_path": str(tmp_path / "mask.png")}
+    result = tile_image(row, str(tmp_path / "out"), 1.0, 64, 0, 0.0, 0, {0: 255, 1: 0, 2: 1})
+    assert result["tiles"] == 1                              # the plant-free right tile is dropped
+    out = cv2.imread(str(tmp_path / "out/train/masks/s__a_y0_x0.png"), cv2.IMREAD_GRAYSCALE)
+    assert sorted(np.unique(out).tolist()) == [0, 1, 255]
+    assert out[15, 15] == 0 and out[35, 15] == 1 and out[0, 0] == 255
+
+
+def test_dataset_label_map_remaps_masks_on_read(tmp_path):
+    """train.label_map: background and crop merged (weed vs rest), ignore value 255 kept."""
+    import cv2
+    import numpy as np
+    from src.utils.datasets import Dataset
+
+    (tmp_path / "images").mkdir(); (tmp_path / "masks").mkdir()
+    cv2.imwrite(str(tmp_path / "images" / "a.jpg"), np.zeros((4, 4, 3), np.uint8))
+    mask = np.array([[0, 1, 2, 255]] * 4, np.uint8)
+    cv2.imwrite(str(tmp_path / "masks" / "a.png"), mask)
+
+    _, plain, _ = Dataset(tmp_path / "images", tmp_path / "masks")[0]
+    _, merged, _ = Dataset(tmp_path / "images", tmp_path / "masks", label_map={0: 0, 1: 0, 2: 1})[0]
+    assert plain[0, 0].tolist() == [0, 1, 2, 255]
+    assert merged[0, 0].tolist() == [0, 0, 1, 255]

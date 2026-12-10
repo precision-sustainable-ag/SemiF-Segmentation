@@ -5,3 +5,4 @@ in_channels: 3
 out_classes: ${train.out_classes}
 mode: ${train.class_mode}
 ignore_index: null  # Set to null if no ignored pixels
+encoder_output_stride: 16   # 8 only for encoders that support it

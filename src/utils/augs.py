@@ -28,6 +28,7 @@ def get_geometric_transforms(cfg, img_hw) -> List[A.BasicTransform]:
     geometric_map = {
         "horizontal_flip": A.HorizontalFlip,
         "vertical_flip": A.VerticalFlip,
+        "random_rotate_90": A.RandomRotate90,
         "affine": A.Affine,
         "padding": A.PadIfNeeded,
         "crop_and_pad": A.CropAndPad,
@@ -79,9 +80,25 @@ def get_noise_transforms(cfg) -> List[A.BasicTransform]:
 
     return build_transforms_from_config(n_cfg, noise_map)
 
-def some_of_transforms(transforms: List[A.BasicTransform], some_cfg) -> A.SomeOf:
+def get_degradation_transforms(cfg) -> List[A.BasicTransform]:
+    """Resolution loss at the same image size: synthetic scenes paste cutouts
+    that are much sharper than what the field cameras resolve."""
+    d_cfg = cfg.get("degradation_transforms")
+    if not d_cfg or not d_cfg.enable:
+        return []
+
+    degradation_map = {
+        "downscale": A.Downscale,        # down by scale_range, back up to the same size (image only)
+        "gaussian_blur": A.GaussianBlur,
+    }
+
+    return build_transforms_from_config(d_cfg, degradation_map)
+
+def some_of_transforms(transforms: List[A.BasicTransform], some_cfg) -> A.BaseCompose:
     if not transforms:
         return None
+    if some_cfg.get("n") is None:  # every enabled transform, each with its own p
+        return A.Compose(transforms, p=some_cfg.get("p", 1.0))
     return A.SomeOf(transforms, n=some_cfg.n, replace=some_cfg.replace, p=some_cfg.p)
 
 
@@ -109,6 +126,12 @@ def train_aug(cfg):
     noise_some = some_of_transforms(noise_transforms, t_cfg.noise_transforms.some_of)
     if noise_some:
         transforms.append(noise_some)
+
+    # Degradation (resolution loss) Transforms
+    degradation_transforms = get_degradation_transforms(t_cfg)
+    degradation_some = some_of_transforms(degradation_transforms, t_cfg.degradation_transforms.some_of) if degradation_transforms else None
+    if degradation_some:
+        transforms.append(degradation_some)
 
     # Shuffle block order
     random.shuffle(transforms)

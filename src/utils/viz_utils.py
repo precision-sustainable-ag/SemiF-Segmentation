@@ -115,6 +115,10 @@ def viz_batch(dataloader, output_dir="output"):
             # Convert the image to HWC format (CHW -> HWC) for visualization
         
             image = images[idx].permute(1, 2, 0).numpy()  # CHW -> HWC
+            # Undo the dataset's (x - mean) / std so the plot shows the augmented image as the model's input pixels
+            dataset = getattr(dataloader, "dataset", None)
+            if getattr(dataset, "normalize_image", False):
+                image = image * dataset.std + dataset.mean
             # Clip the image data to the valid range [0, 1]
             image = np.clip(image, 0, 1)
             

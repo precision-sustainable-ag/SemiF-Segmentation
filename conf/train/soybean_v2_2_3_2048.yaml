@@ -1,0 +1,12 @@
+# soybean_v2_2_3 (3-class) on 2048-px tiles. 4x the pixels per tile: batch 2 with gradients
+# accumulated over 2 batches keeps the effective batch at 4 tiles.
+# python main.py mode=train project.name=soybean_v2_2_3 preprocess=soybean_v2_2_3_2048 train=soybean_v2_2_3_2048 \
+#   train.epochs=20 model=segformer augment=simple      (or model=unet: Unet, mit_b4 encoder)
+defaults:
+  - soybean_v2_2_3
+  - _self_
+
+batch_size: 2
+
+trainer:
+  accumulate_grad_batches: 2

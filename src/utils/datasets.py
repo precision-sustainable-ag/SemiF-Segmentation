@@ -7,6 +7,7 @@ from typing import List, Union
 
 import logging
 
+from src.preprocessing.tile import label_lut
 from src.utils.instance_annotations import id_map_to_instances, load_instance_annotation
 
 log = logging.getLogger(__name__)
@@ -20,7 +21,8 @@ class Dataset(BaseDataset):
         augmentation=None,
         normalize_image=False,
         mean=None,
-        std=None
+        std=None,
+        label_map=None,
     ):
         """
         Dataset for image segmentation tasks.
@@ -32,6 +34,8 @@ class Dataset(BaseDataset):
             normalize_image (bool): Whether to normalize images.
             mean (list or np.array, optional): Mean for normalization.
             std (list or np.array, optional): Standard deviation for normalization.
+            label_map (dict, optional): {old mask value: new value}, applied as masks are read
+                (e.g. {0: 0, 1: 0, 2: 1} merges background and crop into one class).
         """
         if isinstance(images_dir, list):
             self.images_fps = images_dir
@@ -46,6 +50,7 @@ class Dataset(BaseDataset):
         self.normalize_image = normalize_image
         self.mean = np.array(mean) if mean is not None else np.array([0.0, 0.0, 0.0])
         self.std = np.array(std) if std is not None else np.array([1.0, 1.0, 1.0])
+        self.lut = label_lut(dict(label_map) if label_map else None)
 
     def __getitem__(self, idx):
         # Load image
@@ -54,6 +59,8 @@ class Dataset(BaseDataset):
 
         # Load mask
         mask = cv2.imread(str(self.masks_fps[idx]), cv2.IMREAD_GRAYSCALE)
+        if self.lut is not None:
+            mask = self.lut[mask]
 
         # Apply augmentations
         if self.augmentation:

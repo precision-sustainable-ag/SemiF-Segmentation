@@ -8,8 +8,9 @@ name: "unet"
 encoder_name: "mit_b4"          # e.g. resnet18, resnet34, resnet50, efficientnet-b0, etc.
 encoder_weights: "imagenet"       # or "None"
 in_channels: 3
-classes: 1
-activation: null                  # Activation function, e.g. "sigmoid2d" or "softmax2d"
+out_classes: ${train.out_classes}  # read by SegmentationModule (src/utils/model.py)
+mode: ${train.class_mode}
+ignore_index: null                # Set to null if no ignored pixels
 
 # (Optional) if you want to freeze the encoder:
 encoder_freeze: false

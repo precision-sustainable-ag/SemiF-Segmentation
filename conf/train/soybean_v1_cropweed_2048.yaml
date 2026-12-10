@@ -1,0 +1,12 @@
+# soybean_v1_cropweed on 2048-px tiles. 4x the pixels per tile: batch 2 with
+# gradients accumulated over 2 batches keeps the effective batch at 4 tiles.
+# python main.py mode=train project.name=soybean_v1_cropweed preprocess=soybean_v1_cropweed_2048 \
+#   train=soybean_v1_cropweed_2048 model=segformer model.ignore_index=255 augment=simple_ignore
+defaults:
+  - soybean_v1_cropweed
+  - _self_
+
+batch_size: 2
+
+trainer:
+  accumulate_grad_batches: 2

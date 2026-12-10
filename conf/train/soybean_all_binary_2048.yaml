@@ -1,0 +1,23 @@
+# Shared settings for the binary models on soybean_all (v1 + v2_2 + v2_3) 2048 tiles.
+# Batch 2 with gradients accumulated over 2 batches: effective batch 4, as the 3-class 2048 runs.
+defaults:
+  - default
+  - _self_
+
+class_mode: binary
+out_classes: 1
+epochs: 30
+batch_size: 2
+
+loss:
+  name: DiceSoftBCE
+
+train_strategy: auto
+cuda_visible_devices: [0]
+
+trainer:
+  deterministic: false        # true (repo default for binary) is ~3.6x slower
+  accumulate_grad_batches: 2
+
+callbacks:
+  monitor: valid_object_iou   # IoU of class 1 (vegetation / soybean)

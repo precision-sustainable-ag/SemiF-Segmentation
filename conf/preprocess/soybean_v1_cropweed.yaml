@@ -1,0 +1,10 @@
+# Crop vs weed only, on the synthetic soybean scenes: background becomes the
+# ignore label (255), crop 0, weed 1. Same scenes and splits as soybean_v1.
+# python main.py mode=preprocess project.name=soybean_v1_cropweed preprocess=soybean_v1_cropweed train=soybean_v1_cropweed
+defaults:
+  - soybean_v1
+  - _self_
+
+tile:
+  keep_background: 0.0          # plant-free tiles are all ignore: nothing to learn
+  label_map: {0: 255, 1: 0, 2: 1}
