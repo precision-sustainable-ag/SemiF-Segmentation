@@ -1,0 +1,13 @@
+# soybean_v1 (3-class) with whole 2048 x 2048 scenes as tiles (one per scene) instead of four 1024 tiles.
+# Tiles go to tiles_2048px_scale1.0/ next to the 1024 set (same project, manifest and stats).
+# python main.py mode=preprocess project.name=soybean_v1 preprocess=soybean_v1_2048
+defaults:
+  - soybean_v1
+  - _self_
+
+tasks:
+  scene_manifest: false   # reuse the project's manifest
+  data_stats: false       # same images: the 1024 set's rgb_mean_std.json applies
+
+tile:
+  tile_size: 2048

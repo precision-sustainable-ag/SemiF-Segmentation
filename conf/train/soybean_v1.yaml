@@ -1,0 +1,18 @@
+# Crop vs weed on the synthetic soybean scenes (masks: 0 background, 1 crop, 2 weed).
+# python main.py mode=train project.name=soybean_v1 train=soybean_v1 model=segformer
+defaults:
+  - default
+  - _self_
+
+class_mode: multiclass
+out_classes: 3
+class_names: [background, crop, weed]
+
+loss:
+  name: DiceCrossEntropy
+
+train_strategy: auto
+cuda_visible_devices: [0]
+
+trainer:
+  deterministic: false   # multiclass

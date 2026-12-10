@@ -1,0 +1,62 @@
+# Mild augmentations: each enabled transform is applied independently with its
+# own p (some_of.n: null). Geometry keeps plants undistorted (flips, 90-degree
+# turns, a small affine); color changes stay within what lighting does in the
+# field; resolution loss for the over-sharp cutouts; no noise. python main.py mode=train augment=simple ...
+train:
+  img_hw: ["${preprocess.tile.tile_size}", "${preprocess.tile.tile_size}"]
+
+  geometrics_transforms:
+    enable: true
+    some_of: {p: 1.0, n: null}
+
+    horizontal_flip: {enable: true, p: 0.5}
+    vertical_flip: {enable: true, p: 0.5}
+    random_rotate_90: {enable: true, p: 0.5}
+    affine:
+      enable: true
+      p: 0.3
+      scale: [0.9, 1.1]
+      rotate: [-15, 15]
+      translate_percent: [-0.03, 0.03]
+
+  photometrics_transforms:
+    enable: true
+    some_of: {p: 1.0, n: null}
+
+    brightness_contrast:
+      enable: true
+      p: 0.5
+      brightness_limit: [-0.15, 0.15]
+      contrast_limit: [-0.15, 0.15]
+    random_gamma:
+      enable: true
+      p: 0.3
+      gamma_limit: [90, 110]
+
+  # Synthetic cutouts are far sharper than the field cameras resolve: lose
+  # resolution without changing the image size. Down with INTER_AREA (3), back
+  # up with INTER_LINEAR (1); masks are untouched. 0.25-0.6 brackets what looked
+  # like real NPG leaves at 100% (about 0.33-0.45).
+  degradation_transforms:
+    enable: true
+    some_of: {p: 1.0, n: null}
+
+    downscale:
+      enable: true
+      p: 0.8
+      scale_range: [0.25, 0.6]
+      interpolation_pair: {downscale: 3, upscale: 1}
+    gaussian_blur:
+      enable: true
+      p: 0.2
+      sigma_limit: [0.3, 1.0]
+
+  noise_transforms:
+    enable: false
+    some_of: {p: 1.0, n: null}
+
+val:
+  img_hw: ${augment.train.img_hw}
+  padding:
+    enable: false
+    p: 0.0

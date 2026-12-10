@@ -1,0 +1,11 @@
+# Synthetic soybean crop/weed scenes: soybean_v2_2 and soybean_v2_3 pooled, each with its own splits.
+# python main.py mode=preprocess project.name=soybean_v2_2_3 preprocess=soybean_v2_2_3
+defaults:
+  - soybean_v1
+  - _self_
+
+scene_manifest:
+  dataset_dir: null
+  dataset_dirs:
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_2
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_3

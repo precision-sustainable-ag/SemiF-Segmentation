@@ -1,0 +1,25 @@
+# Stage 2 of the two-stage pipeline (scripts/two_stage_inference.py): weed vs
+# crop inside vegetation; background is ignored (255) in loss and metrics.
+# One output = weed probability (binary mode), so the weed threshold can be tuned.
+# python main.py mode=train project.name=soybean_v1_cropweed preprocess=soybean_v1_cropweed \
+#   train=soybean_v1_cropweed model=segformer model.ignore_index=255 augment=simple_ignore
+defaults:
+  - soybean_v1
+  - _self_
+
+class_mode: binary
+out_classes: 1
+class_names: [crop, weed]
+
+loss:
+  name: DiceSoftBCE
+  pos_weight: 3.0       # weed is ~11% of plant pixels (crop 26%, weed 3.2% of all): ~sqrt of the 8:1 ratio
+
+trainer:
+  deterministic: false  # true (the repo default for binary) is ~3.6x slower: deterministic upsampling backward
+
+callbacks:
+  monitor: valid_object_iou   # weed IoU (crop IoU is logged as valid_background_iou)
+
+sample_predictions:
+  n_test_tiles: 0       # its plots and IoU assume 0 = background
