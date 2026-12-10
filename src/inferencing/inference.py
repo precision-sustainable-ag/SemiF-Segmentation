@@ -405,10 +405,11 @@ class InferenceRunner:
 
         processor = ImageProcessor(self.mean, self.std, self.cfg)
         predictor = Predictor(model, self.cfg.inference.inference.threshold,
-                              OmegaConf.to_container(self.cfg.inference.instance_tiling, resolve=True))
+                              # instance-only: it interpolates model.predict, which semantic models lack
+                              OmegaConf.to_container(self.cfg.inference.instance_tiling, resolve=True) if instance else None)
         visualizer = Visualizer(self.cfg, self.output_dir,self.cfg.inference.inference.plot, self.cfg.inference.inference.plot.dpi, self.cfg.inference.inference.plot.transparent)
 
-        paths = sorted(self.image_dir.glob("*.jpg"))
+        paths = sorted(p for p in self.image_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))
         
         stats = []
         for path in tqdm(paths):
