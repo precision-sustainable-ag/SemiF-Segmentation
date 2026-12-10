@@ -1,0 +1,9 @@
+# smp.UnetPlusPlus (SMP 0.6 fixes quarter-resolution encoders: ConvNeXt, PVT, Swin).
+arch_name: UnetPlusPlus
+encoder_name: resnet152
+encoder_weights: imagenet        # native encoders: a weight name or null; tu- encoders: true or null
+in_channels: 3
+out_classes: ${train.out_classes}
+mode: ${train.class_mode}
+ignore_index: null
+decoder_channels: [256, 128, 64, 32, 16]

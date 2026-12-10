@@ -216,6 +216,9 @@ class SemanticMetricsMixin:
             class_iou = self.compute_classwise_iou(tp, fp, fn, tn)
             for idx, iou in enumerate(class_iou):
                 self.log(f"{stage}_class_{idx}_iou", iou.item(), on_epoch=True, prog_bar=False)
+            # foreground macro IoU: mean over the non-background classes (crop, weed), so background
+            # can't dominate checkpoint selection the way it does in dataset_iou
+            self.log(f"{stage}_fg_macro_iou", class_iou[1:].mean().item(), on_epoch=True, prog_bar=True)
 
         self.log(f"{stage}_per_image_iou", per_image_iou, on_epoch=True, prog_bar=False)
         self.log(f"{stage}_dataset_iou", dataset_iou, on_epoch=True, prog_bar=True)
@@ -331,6 +334,73 @@ class SemanticMetricsMixin:
         plt.close()
 
 
+# Architecture-specific constructor options, read from cfg.model when present (SMP 0.6 signatures).
+# Only these are passed, each only to its own architecture; anything else in cfg.model is ours, not SMP's.
+COMMON_MODEL_OPTIONS = ("encoder_depth",)
+ARCH_MODEL_OPTIONS = {
+    "Segformer": ("decoder_segmentation_channels", "upsampling"),
+    "Unet": ("decoder_channels", "decoder_use_norm", "decoder_attention_type", "decoder_interpolation"),
+    "UnetPlusPlus": ("decoder_channels", "decoder_use_norm", "decoder_attention_type", "decoder_interpolation"),
+    "DeepLabV3Plus": ("encoder_output_stride", "decoder_channels", "decoder_atrous_rates", "decoder_aspp_separable",
+                      "decoder_aspp_dropout", "upsampling"),
+    "DPT": ("encoder_output_indices", "decoder_readout", "decoder_intermediate_channels", "decoder_fusion_channels"),
+}
+# Passed through to the encoder (timm), for encoders that need the input size: ViT (DPT), Swin.
+ENCODER_OPTIONS = ("img_size",)
+
+
+def normalize_encoder_weights(encoder_name: str, weights):
+    """Native SMP encoders take a weight name ("imagenet", ...) or None; tu- (timm) encoders take True
+    (the checkpoint named by the full tagged encoder name) or None. Legacy strings are mapped for tu- only."""
+    if weights is None or (isinstance(weights, str) and weights.strip().lower() in ("none", "null", "")):
+        return None
+    if encoder_name.startswith("tu-"):
+        if weights is True or (isinstance(weights, str) and weights.strip().lower() in ("true", "imagenet")):
+            return True
+        raise ValueError(f"tu- encoder {encoder_name}: encoder_weights must be true or null, got {weights!r}")
+    if weights is True:
+        raise ValueError(f"native encoder {encoder_name}: encoder_weights must be a weight name such as "
+                         f"'imagenet', or null; got True")
+    return weights
+
+
+def model_options(model_cfg) -> dict:
+    """The constructor options for cfg.model's architecture (see ARCH_MODEL_OPTIONS); lists become tuples."""
+    arch = model_cfg.arch_name
+    if arch not in ARCH_MODEL_OPTIONS:
+        raise ValueError(f"Unsupported arch_name {arch!r}; supported: {sorted(ARCH_MODEL_OPTIONS)}")
+    opts = {}
+    for key in COMMON_MODEL_OPTIONS + ARCH_MODEL_OPTIONS[arch] + ENCODER_OPTIONS:
+        value = model_cfg.get(key)
+        if value is not None:
+            value = OmegaConf.to_container(value) if OmegaConf.is_config(value) else value
+            opts[key] = tuple(value) if isinstance(value, list) else value
+    return opts
+
+
+def build_smp_model(model_cfg, classes: int, **extra):
+    """smp.create_model from cfg.model: arch, encoder, normalized weights and the arch's own options.
+    A pretrained-weight download failure raises; there is no fallback to random weights."""
+    weights = normalize_encoder_weights(model_cfg.encoder_name, model_cfg.encoder_weights)
+    opts = {**model_options(model_cfg), **extra}
+    log.info("Building %s with %s (weights %r), options %s", model_cfg.arch_name, model_cfg.encoder_name, weights, opts)
+    return smp.create_model(model_cfg.arch_name, encoder_name=model_cfg.encoder_name, encoder_weights=weights,
+                            in_channels=model_cfg.in_channels, classes=classes, **opts)
+
+
+def make_lr_scheduler(optimizer, peak_lrs, total_steps: int, max_epochs: int, warmup_epochs: float = 1):
+    """One-cycle schedule over the actual run: warm up from peak/25 to the peak in warmup_epochs,
+    then cosine-decay to ~peak/2.5e5 at the last step.
+
+    total_steps is Lightning's trainer.estimated_stepping_batches: optimizer steps for the WHOLE fit.
+    (It used to be passed as steps_per_epoch, together with epochs=max_epochs, which planned the
+    schedule max_epochs times too long: the learning rate only ever crept up and never decayed.)
+    """
+    pct_start = min(max(warmup_epochs / max(max_epochs, 1), 1e-3), 0.5)
+    return torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=list(peak_lrs), total_steps=max(total_steps, 1),
+                                               pct_start=pct_start, anneal_strategy="cos")
+
+
 class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
     def __init__(self, cfg, **kwargs):
         """
@@ -368,14 +438,12 @@ class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
         self.detail_cfg = detail_metrics_config(cfg)
 
         # Dynamically initialize the model
-        self.model = smp.create_model(
-            self.arch_name,
-            encoder_name=self.encoder_name,
-            encoder_weights=self.encoder_weights,
-            in_channels=self.in_channels,
-            classes=self.out_classes,
-            **kwargs,
-        )
+        # (Until 2026-12-09 no cfg.model option reached the constructor, so every model used SMP's defaults;
+        # the configs' values then, e.g. decoder_segmentation_channels 256, equal those defaults.)
+        # load_from_checkpoint passes the saved hyperparameters (model=..., train=...) back in as kwargs: they are
+        # already in cfg, and must not reach the encoder (timm encoders reject unknown arguments; native ones ignored them)
+        kwargs = {k: v for k, v in kwargs.items() if k not in ("model", "train")}
+        self.model = build_smp_model(cfg.model, self.out_classes, **kwargs)
 
         # Configure loss function
         self.loss_strategy = cfg.train.loss.name
@@ -403,11 +471,21 @@ class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
             
             if self.loss_strategy == "smpDiceLoss":
                 return smp.losses.DiceLoss(smp.losses.BINARY_MODE, from_logits=True, ignore_index=self.ignore_index)
+
+            if self.loss_strategy == "DiceSoftBCE":
+                # Dice + BCE that both skip ignore_index pixels; train.loss.pos_weight up-weights class 1
+                pos_weight = self.cfg.train.loss.get("pos_weight")
+                dice = smp.losses.DiceLoss(smp.losses.BINARY_MODE, from_logits=True, ignore_index=self.ignore_index)
+                bce = smp.losses.SoftBCEWithLogitsLoss(
+                    ignore_index=-100 if self.ignore_index is None else self.ignore_index,
+                    pos_weight=None if pos_weight is None else torch.tensor(float(pos_weight)))
+                return lambda logits, targets: 0.5 * dice(logits, targets) + 0.5 * bce(logits, targets.float())
             
         elif self.mode == "multiclass":
             if self.loss_strategy == "DiceCrossEntropy":
                 dice = smp.losses.DiceLoss(smp.losses.MULTICLASS_MODE, from_logits=True, ignore_index=self.ignore_index)
-                ce = torch.nn.CrossEntropyLoss(ignore_index=self.ignore_index)
+                # CrossEntropyLoss needs an int; -100 is its "ignore nothing" default
+                ce = torch.nn.CrossEntropyLoss(ignore_index=-100 if self.ignore_index is None else self.ignore_index)
                 return lambda logits, targets: 0.5 * dice(logits, targets) + 0.5 * ce(logits, targets)
             else:
                 self.cfg.train.loss.name = "smpDiceLoss"
@@ -431,11 +509,12 @@ class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
             {"params": segmentation_head_params, "lr": head_lr},
         ])
         
-        scheduler = torch.optim.lr_scheduler.OneCycleLR(
+        scheduler = make_lr_scheduler(
             optimizer,
-            max_lr=[self.encoder_lr * 10, self.base_lr * 10, head_lr * 10],  # 10x schedule for each group
-            epochs=self.trainer.max_epochs,
-            steps_per_epoch=self.trainer.estimated_stepping_batches,
+            peak_lrs=[self.encoder_lr, self.base_lr, head_lr],
+            total_steps=int(self.trainer.estimated_stepping_batches),  # optimizer steps for the whole fit
+            max_epochs=self.trainer.max_epochs,
+            warmup_epochs=self.cfg.train.lr.get("warmup_epochs", 1),
         )
         return {"optimizer": optimizer, "lr_scheduler": {"scheduler": scheduler, "interval": "step", "frequency": 1}}
 
@@ -461,11 +540,16 @@ class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
             prob_masks = torch.softmax(logits, dim=1)
             pred_masks = prob_masks.argmax(keepdim=True, dim=1)
 
-        tp, fp, fn, tn = smp.metrics.get_stats(pred_masks, masks, mode=self.mode, num_classes=self.out_classes)
+        tp, fp, fn, tn = smp.metrics.get_stats(pred_masks, masks, mode=self.mode, num_classes=self.out_classes,
+                                               ignore_index=self.ignore_index)
         result = {"loss": loss, "tp": tp, "fp": fp, "fn": fn, "tn": tn}
         if stage != "train":
-            result["detail"] = detail_metrics(pred_masks.view(masks.shape[0], *masks.shape[-2:]),
-                                              masks.view(masks.shape[0], *masks.shape[-2:]), self.detail_cfg)
+            pred_2d = pred_masks.view(masks.shape[0], *masks.shape[-2:])
+            gt_2d = masks.view(masks.shape[0], *masks.shape[-2:])
+            if self.ignore_index is not None:  # ignored pixels count as neither foreground nor background
+                keep = gt_2d != self.ignore_index
+                pred_2d, gt_2d = pred_2d * keep, gt_2d * keep
+            result["detail"] = detail_metrics(pred_2d, gt_2d, self.detail_cfg)
         return result
 
     @torch.no_grad()
