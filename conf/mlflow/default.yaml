@@ -1,0 +1,19 @@
+# MLflow run tracking for mode=train (src/utils/mlflow_tracking.py).
+# The version folder (train/version_<N>/) is written as before; MLflow records the
+# same run (hyperparameters, metrics, summary files, sample images) so runs can be
+# searched and compared across projects. Every project's runs go to one SQLite
+# database, one experiment per project. Browse them from the repo root with
+#   uv run mlflow ui --backend-store-uri sqlite:///outputs/mlflow/mlflow.db
+enabled: true
+dir: ${paths.persistent_dir}/outputs/mlflow
+tracking_uri: sqlite:///${mlflow.dir}/mlflow.db      # or a tracking server's http(s):// address
+artifact_location: file://${mlflow.dir}/artifacts    # where a new experiment keeps its runs' files
+experiment: ${project.name}
+run_name: null       # null: the version folder's name, version_<N>
+tags: {}             # extra run tags, e.g. +mlflow.tags.purpose=baseline
+
+# Copied into the run after training, from the version folder (glob patterns;
+# missing ones are skipped). Checkpoints stay out: their path is the best_checkpoint
+# tag. log_checkpoint: true also copies checkpoints/best.ckpt (a second copy on disk).
+artifacts: ["*.json", batch_sample, sample_predictions, sample_inference]
+log_checkpoint: false

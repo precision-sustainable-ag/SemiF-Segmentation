@@ -157,6 +157,14 @@ python main.py mode=inference
   the same scale.
 - `train` validates and tests the best checkpoint and writes `run_info.json`
   (metrics, label rounds, per-split counts) to the run's version directory.
+- `train` also records each run in MLflow (`conf/mlflow/`): the model and
+  train settings, every logged metric (plus `best_*`, the kept checkpoint's
+  validation metrics), `run_info.json`, the sample images and the Hydra config,
+  tagged with the version folder and the best checkpoint's path. The run is
+  named after its version folder. All projects share one database,
+  `outputs/mlflow/mlflow.db`, one experiment per project; browse it with
+  `uv run mlflow ui --backend-store-uri sqlite:///outputs/mlflow/mlflow.db`.
+  `mlflow.enabled=false` turns it off.
 - `inference` runs `train/version_<inference.inference.version>` on the images
   in `inference.inference.explicit_img_dir.img_dir` and writes a new `run/`,
   `run_2/`, ... folder each time, so re-running with another threshold never
@@ -297,6 +305,9 @@ outputs/runs/<project.name>/
 └── inference/<input set>/version_<N>/run_<n>/   # masks/, overlays/, plots/, inference_times.csv, .hydra/
 ```
 
+MLflow's database and copied run files, for all projects, are in
+`outputs/mlflow/` (`mlflow.db`, `artifacts/`).
+
 Predictions are grouped by input set (`inference.inference.inference_subname`)
 and by the model version that made them. Each mode's Hydra logs are in
 `<mode>/hydra/`, except a labeling round's, which are in its `logs/hydra/`.
@@ -313,6 +324,7 @@ and by the model version that made them. Each mode's Hydra logs are in
 | `conf/model/`, `conf/train/`, `conf/augment/`, `conf/inference/` | Model, training, augmentation, inference |
 | `conf/proposals/` | SAM 3 teacher: model, prompts, proposal filtering, pseudo-instance output (optional) |
 | `conf/paths/` | Where everything is written: `outputs/runs/<project.name>/` |
+| `conf/mlflow/` | MLflow tracking for `mode=train`: database, experiment, which run files to copy |
 
 ## Tests
 

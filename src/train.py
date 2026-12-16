@@ -19,6 +19,7 @@ from pytorch_lightning.utilities import rank_zero_only
 
 from src.utils.datasets import Dataset, InstanceDataset, collate_instances
 from src.utils.instance_model import InstanceSegmentationModule
+from src.utils.mlflow_tracking import finish_mlflow_run, make_mlflow_logger
 from src.utils.model import SegmentationModule
 from src.utils.viz_utils import viz_batch, side_by_side_plot, pad_to_multiple, instance_plot
 from src.utils.augs import train_aug, val_aug
@@ -217,6 +218,7 @@ def main(cfg: DictConfig):
     mean, std = load_stats(stats_file)
     # Logger
     logger = CSVLogger(save_dir=cfg.paths.project_mode_dir, name=None)
+    mlflow_logger = make_mlflow_logger(cfg, logger)  # None when mlflow.enabled is false, and on DDP ranks > 0
 
     # Directories
     split_data_dir = Path(cfg.paths.split_dir)
@@ -290,7 +292,7 @@ def main(cfg: DictConfig):
         **{**cfg.train.trainer, "deterministic": deterministic},
         strategy=train_strategy,
         callbacks=[best_checkpoint, last_checkpoint, LearningRateMonitor(logging_interval="epoch")],
-        logger=logger,
+        logger=[logger, mlflow_logger] if mlflow_logger else logger,  # CSV first: trainer.log_dir is its version folder
         # num_nodes=len(nodes)
     )
     is_rank_zero = trainer.is_global_zero
@@ -464,6 +466,9 @@ def main(cfg: DictConfig):
             side_by_side_plot(img_path, None, mask_pred, output_path, class_colors=class_colors, class_labels=class_labels)
 
         log.info(f"Saved unlabeled inference predictions to {output_dir_infer}")
+
+    if is_rank_zero and mlflow_logger:
+        finish_mlflow_run(mlflow_logger, cfg, logger.log_dir, best_checkpoint.best_model_path, val_result)
 
 if __name__ == "__main__":
     main()

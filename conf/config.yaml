@@ -11,6 +11,7 @@ defaults:
   - proposals: sam3         # pseudo-instance teacher (optional; preprocess tasks pseudo_instances, full_image_boxes)
   - label: default          # Labeling round (select one with label=<round>); after proposals, so a round can set its SAM 3 prompts
   - sam3_finetune: default  # mode=sam3_finetune: fine-tune SAM 3's detector on box-round labels
+  - mlflow: default         # mode=train: MLflow run tracking (outputs/mlflow/mlflow.db)
 
   - _self_                   # Ensures overriding behavior
 
