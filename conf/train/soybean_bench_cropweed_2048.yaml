@@ -1,0 +1,25 @@
+# Benchmark recipe (crop/weed, 3 classes) = the historical soybean_v2_2_3_2048 recipe: Adam, one-cycle (1 warmup epoch,
+# cosine), peak lr 1e-3 decoder/head and 1e-4 encoder, Dice + cross-entropy, effective batch 4
+# (batch 2 x 2 accumulated), augment=simple, seed 42, fp32. Deliberate changes, recorded in run_info.json:
+#   - the best checkpoint is picked by valid_fg_macro_iou (mean IoU of crop and weed) on REAL validation frames,
+#     not valid_dataset_iou (background-dominated) on synthetic val
+#   - 15 epochs instead of 20 (time; the schedule scales to the run length)
+#   - run with model.ignore_index=255: CVAT "unsure" pixels are left out of loss and metrics
+# python main.py mode=train project.name=soybean_bench preprocess=soybean_bench_2048 train=soybean_bench_cropweed_2048 \
+#   model=segformer augment=simple model.ignore_index=255
+defaults:
+  - soybean_v1
+  - _self_
+
+epochs: 15
+batch_size: 2
+
+trainer:
+  accumulate_grad_batches: 2
+
+callbacks:
+  monitor: valid_fg_macro_iou
+  mode: max
+
+sample_predictions:
+  n_test_tiles: 0   # no test split: the real frames are validation

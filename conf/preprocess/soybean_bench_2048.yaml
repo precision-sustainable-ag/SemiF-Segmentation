@@ -1,0 +1,19 @@
+# Benchmark pool: synthetic soybean v1 + v2_1 + v2_2 + v2_3, ALL scenes (each dataset's train, val and test) in train,
+# as whole 2048 x 2048 tiles. Validation is real: CVAT-labeled NPG frames written to val/ by
+# scripts/real_val_from_cvat.py (synthetic val/test reuse train plants across datasets, so they can't rank models).
+# python main.py mode=preprocess project.name=soybean_bench preprocess=soybean_bench_2048
+defaults:
+  - soybean_v1
+  - _self_
+
+scene_manifest:
+  dataset_dir: null
+  all_to_train: true
+  dataset_dirs:
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v1
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_1
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_2
+    - /mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/datasets/soybean_v2_3
+
+tile:
+  tile_size: 2048

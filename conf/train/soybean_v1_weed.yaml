@@ -1,0 +1,15 @@
+# Weed vs everything else, in one stage: background and crop merged into 0, weed = 1.
+# Trains on the soybean_v1 3-class tiles (background-only tiles kept); the remap is done
+# as masks are read (train.label_map -> src.utils.datasets.Dataset), so no new tiles.
+# python main.py mode=train project.name=soybean_v1 preprocess=soybean_v1 \
+#   train=soybean_v1_weed model=segformer model.ignore_index=255 augment=simple_ignore
+# (ignore_index 255 only covers affine padding: augment=simple_ignore fills it with 255.)
+defaults:
+  - soybean_v1_cropweed
+  - _self_
+
+class_names: [not_weed, weed]
+label_map: {0: 0, 1: 0, 2: 1}
+
+loss:
+  pos_weight: 5.0       # weed is ~3.2% of all pixels (~30:1): ~sqrt of the ratio

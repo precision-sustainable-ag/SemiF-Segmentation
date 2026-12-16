@@ -1,5 +1,5 @@
 # Local directories and files
-models
+/models
 results
 notebooks
 projects
@@ -24,3 +24,5 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+.keys
+.pytest_cache/

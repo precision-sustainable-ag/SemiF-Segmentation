@@ -1,0 +1,12 @@
+# soybean_v1_cropweed with whole 2048 x 2048 scenes as tiles (one per scene) instead of four 1024 tiles.
+# Tiles go to tiles_2048px_scale1.0/ next to the 1024 set (same project, same manifest and stats).
+defaults:
+  - soybean_v1_cropweed
+  - _self_
+
+tasks:
+  scene_manifest: false   # reuse the project's manifest
+  data_stats: false       # same images: the 1024 set's rgb_mean_std.json applies
+
+tile:
+  tile_size: 2048

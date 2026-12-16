@@ -1,0 +1,10 @@
+# smp.DPT (ViT encoders, tu- names only). img_size must be the training tile size (ViT position embeddings).
+arch_name: DPT
+encoder_name: tu-vit_small_patch16_dinov3.lvd1689m
+encoder_weights: true            # tu- encoders: true = the checkpoint in the tagged name; null = random
+in_channels: 3
+out_classes: ${train.out_classes}
+mode: ${train.class_mode}
+ignore_index: null
+img_size: ${preprocess.tile.tile_size}
+# decoder defaults (SMP 0.6): readout cat, intermediate (256, 512, 1024, 1024), fusion 256

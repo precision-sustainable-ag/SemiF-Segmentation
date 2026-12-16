@@ -1,0 +1,6 @@
+# 3-class crop vs weed (0 background, 1 crop, 2 weed) on soybean_v2_2 + soybean_v2_3, same setup as soybean_v1.
+# python main.py mode=train project.name=soybean_v2_2_3 preprocess=soybean_v2_2_3 train=soybean_v2_2_3 \
+#   train.epochs=20 model=segformer augment=simple
+defaults:
+  - soybean_v1
+  - _self_

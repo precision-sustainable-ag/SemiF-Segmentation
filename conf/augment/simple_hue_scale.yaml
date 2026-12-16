@@ -1,0 +1,24 @@
+# augment=simple_ignore plus hue/saturation shifts and wider scale jitter, for the
+# synthetic -> real gap (field lighting, white balance and plant size in pixels differ
+# from the synthetic scenes).
+defaults:
+  - simple_ignore
+  - _self_
+
+train:
+  geometrics_transforms:
+    affine:
+      p: 0.6
+      scale: [0.7, 1.4]       # plant size in pixels; balanced: zoom in and out equally likely
+      balanced_scale: true
+      keep_ratio: true        # same factor on both axes: plants are not stretched
+      border_mode: 4          # cv2.BORDER_REFLECT_101: zooming out mirrors the tile edge (image and
+                              # mask alike) instead of adding black borders
+
+  photometrics_transforms:
+    huesatval:
+      enable: true
+      p: 0.5
+      hue_shift_limit: [-8, 8]     # OpenCV hue units (0-179): about +-16 degrees, green toward yellow or teal
+      sat_shift_limit: [-30, 30]   # washed-out to vivid
+      val_shift_limit: [0, 0]      # brightness is already in brightness_contrast

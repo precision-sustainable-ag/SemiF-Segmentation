@@ -1,0 +1,48 @@
+# @package _global_
+# Plant and colorchecker boxes for the AgIR v2 sample of 600 images (none shared with sample300):
+# SAM 3 pre-labels from the 2016 fine-tune of plant_boxes_001 on all 300 labeled images (boxes_v3_whole_2016), corrected as
+# CVAT rectangles in their own CVAT project. All 600 images, in tasks of 100.
+#   python main.py mode=label label=r001_agir_v2_sample600_boxes project.name=plant_boxes_002
+defaults:
+  - default@label
+  - _self_
+
+label:
+  round: r001_agir_v2_sample600_boxes
+  source: semif
+  select:
+    n_images: 600           # every image in agir_v2_sample600.db (the first 20 were a test)
+    balance_by: [location]  # MD / NC / TX
+  prepare:
+    split: false            # box rounds upload the downscaled image
+  prelabel:
+    kind: sam3_boxes
+    cuda_visible_devices: [0]
+
+cvat:
+  task_size: 100            # 6 tasks of 10 jobs (cvat.segment_size: 10 images each)
+  detection:
+    project_name: semif_plant_boxes_sample600
+
+proposals:                  # the fine-tune's prompts (sam3_finetune.prompts): plant -> 1, color chart -> 2
+  checkpoint: ${paths.persistent_dir}/outputs/runs/plant_boxes_001/sam3_finetune/boxes_v3_whole_2016/sam3_finetuned_best.pt
+  resolution: 2016
+  prompts: [plant, color chart]
+  prompt_labels: {color chart: 2}
+  full_image:
+    max_side: 2016          # the whole image as one SAM 3 input, as the fine-tune was evaluated
+  tiling:
+    box_from: model
+  filtering:
+    min_area: 160
+
+transfer:
+  backend: copy             # the sample is already on a local mount
+
+sources:
+  semif:
+    db: ${paths.persistent_dir}/outputs/source_db/agir_v2_sample600.db   # built from agir_v2_sample600/query/query.csv
+    snapshot: "off"
+    roots:
+      - name: agir_v2_sample600
+        local_path: /mnt/thunder_storage/dash_agir/matthew.kutugata/agir_v2_sample600
