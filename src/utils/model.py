@@ -482,11 +482,29 @@ class SegmentationModule(SemanticMetricsMixin, pl.LightningModule):
                 return lambda logits, targets: 0.5 * dice(logits, targets) + 0.5 * bce(logits, targets.float())
             
         elif self.mode == "multiclass":
-            if self.loss_strategy == "DiceCrossEntropy":
+            if self.loss_strategy in ("DiceCrossEntropy", "DiceFocal"):
+                # Dice + cross-entropy, or Dice + softmax focal loss (DiceFocal; train.loss.gamma, default 2).
+                # Optional train.loss.class_weights: one weight per class for the cross-entropy / focal term.
                 dice = smp.losses.DiceLoss(smp.losses.MULTICLASS_MODE, from_logits=True, ignore_index=self.ignore_index)
-                # CrossEntropyLoss needs an int; -100 is its "ignore nothing" default
-                ce = torch.nn.CrossEntropyLoss(ignore_index=-100 if self.ignore_index is None else self.ignore_index)
-                return lambda logits, targets: 0.5 * dice(logits, targets) + 0.5 * ce(logits, targets)
+                ignore = -100 if self.ignore_index is None else self.ignore_index   # cross_entropy needs an int
+                w = self.cfg.train.loss.get("class_weights")
+                w = None if w is None else torch.tensor(list(w), dtype=torch.float32)
+                gamma = float(self.cfg.train.loss.get("gamma", 2.0))
+                focal = self.loss_strategy == "DiceFocal"
+
+                def second(logits, targets):
+                    wt = None if w is None else w.to(logits.device)
+                    if not focal:
+                        return F.cross_entropy(logits, targets, weight=wt, ignore_index=ignore)
+                    ce = F.cross_entropy(logits, targets, ignore_index=ignore, reduction="none")
+                    pt = torch.exp(-ce)   # probability of the true class
+                    fl = (1 - pt) ** gamma * ce
+                    valid = targets != ignore
+                    if wt is not None:
+                        fl = fl * wt[targets.clamp(0, len(wt) - 1)]
+                    return fl[valid].sum() / valid.sum().clamp(min=1)
+
+                return lambda logits, targets: 0.5 * dice(logits, targets) + 0.5 * second(logits, targets)
             else:
                 self.cfg.train.loss.name = "smpDiceLoss"
                 return smp.losses.DiceLoss(smp.losses.MULTICLASS_MODE, from_logits=True, ignore_index=self.ignore_index)

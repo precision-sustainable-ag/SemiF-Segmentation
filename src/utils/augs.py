@@ -124,7 +124,8 @@ def train_aug(cfg):
     # Noise Transforms
     noise_transforms = get_noise_transforms(t_cfg)
     noise_some = some_of_transforms(noise_transforms, t_cfg.noise_transforms.some_of)
-    if noise_some:
+    noise_last = t_cfg.noise_transforms.get("after_degradation", False)   # noise last, after the shuffled blocks
+    if noise_some and not noise_last:
         transforms.append(noise_some)
 
     # Degradation (resolution loss) Transforms
@@ -135,6 +136,8 @@ def train_aug(cfg):
 
     # Shuffle block order
     random.shuffle(transforms)
+    if noise_some and noise_last:
+        transforms.append(noise_some)
     return A.Compose(transforms)
 
 

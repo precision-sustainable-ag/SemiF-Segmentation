@@ -32,3 +32,12 @@ runs:
   # MiT-B4: out of memory at 2048 px while the other 24 GB job is on the GPU (fits on the whole GPU, as historically); last
   - {id: p0_unet_m4,        model: unet,      encoder: mit_b4,    weights: imagenet, train: {batch_size: 1, trainer.accumulate_grad_batches: 4}}
   - {id: p1_seg_m4,         model: segformer, encoder: mit_b4,                               weights: imagenet, options: {decoder_segmentation_channels: 256}, train: {batch_size: 1, trainer.accumulate_grad_batches: 4}}
+
+  # 2026-12-11: the top model (p1_seg_ct_dino) with one change each. `extra` = raw Hydra overrides; one for a key in
+  # common_overrides (e.g. augment) replaces it. Class weights ~ 1/sqrt(train pixel share: background 74%, crop 21%,
+  # weed 6%), scaled to background 1. p2_ct_seed43 repeats the baseline with another seed: the run-to-run noise.
+  - {id: p2_ct_cew,       model: segformer, encoder: tu-convnext_tiny.dinov3_lvd1689m, weights: true, options: {decoder_segmentation_channels: 256}, extra: ["+train.loss.class_weights=[1.0,1.9,3.6]"]}
+  - {id: p2_ct_focal,     model: segformer, encoder: tu-convnext_tiny.dinov3_lvd1689m, weights: true, options: {decoder_segmentation_channels: 256}, extra: [train.loss.name=DiceFocal]}
+  - {id: p2_ct_hue_scale, model: segformer, encoder: tu-convnext_tiny.dinov3_lvd1689m, weights: true, options: {decoder_segmentation_channels: 256}, extra: [augment=simple_hue_scale]}
+  - {id: p2_ct_noise,     model: segformer, encoder: tu-convnext_tiny.dinov3_lvd1689m, weights: true, options: {decoder_segmentation_channels: 256}, extra: [augment=simple_noise]}
+  - {id: p2_ct_seed43,    model: segformer, encoder: tu-convnext_tiny.dinov3_lvd1689m, weights: true, options: {decoder_segmentation_channels: 256}, extra: [train.seed=43]}
