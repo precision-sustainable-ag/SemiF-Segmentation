@@ -12,7 +12,8 @@ loss:
   name: smpDiceLoss # smpDiceLoss, DiceFocalLoss, DiceBCELoss, DiceWithBoundaryLoss, DiceCrossEntropy
 
 lr:
-  base_lr: 0.001
+  base_lr: 0.001          # peak lr for decoder and head; encoder peaks at 0.1x (src/utils/model.py make_lr_scheduler)
+  warmup_epochs: 1        # one-cycle: warm up to the peak, then cosine decay to ~0 at the last step
 
 train_strategy: ddp # auto or ddp
 

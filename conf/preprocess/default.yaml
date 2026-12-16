@@ -1,6 +1,7 @@
 # Builds the training set from the human labels in labels.db (mode=label).
 tasks:
   build_dataset: true   # assign train/val/test per image (kept forever) and write the manifest
+  scene_manifest: false # instead of build_dataset: the manifest from a synthetic scene dataset's own splits
   tile: true            # cut images and masks into tiles at tile.scale
   data_stats: true      # RGB mean/std of the train tiles + class pixel balance
   pseudo_instances: false  # SAM 3 pseudo-instances for the tiles (conf/proposals; needs `uv sync --extra sam3`)
@@ -12,6 +13,11 @@ build_dataset:
   group_by: batch       # image | batch | location: images in one group always share a split
   sources: []           # limit to these sources (empty = all)
   rounds: []            # limit to these rounds (empty = all)
+
+scene_manifest:          # semif-scene-poc datasets/<id>/scenes/{train,val,test}/<scene_id>/
+  dataset_dir: null
+  dataset_dirs: []      # several datasets pooled (each keeps its own splits); overrides dataset_dir
+  source: synthetic
 
 tile:
   scale: 0.5            # fraction of native resolution to train at; inference.rescale_factor follows it

@@ -1,0 +1,13 @@
+# augment=simple plus mild sensor noise and JPEG artifacts, for the synthetic -> real gap: synthetic scenes are
+# noise-free, field frames are not. Values from augment=default. Each transform independently with its own p.
+defaults:
+  - simple
+  - _self_
+train:
+  noise_transforms:
+    enable: true
+    after_degradation: true   # noise is added at the camera's resolution, after the downscale/blur
+    some_of: {p: 1.0, n: null}
+    MultiplicativeNoise: {enable: true, p: 0.2, multiplier: [0.95, 1.05], per_channel: true}
+    ISONoise: {enable: true, p: 0.3, color_shift: [0.01, 0.05], intensity: [0.05, 0.2]}
+    ImageCompression: {enable: true, p: 0.3, quality_range: [50, 90]}
